@@ -1,0 +1,10 @@
+APEX TIMING TOWER
+
+Run ApexTiming-English.exe to start.
+Enable UDP telemetry in the game and use port 20777.
+The app saves its settings in this folder.
+Team logos are embedded in the executable. No extra logo folder is needed to run it.
+
+README.md contains setup instructions.
+PUBLISHING.md covers GitHub publication.
+ASSETS.md explains optional team images.
