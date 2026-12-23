@@ -2,7 +2,7 @@
 
 A compact, always-on-top timing overlay for **EA SPORTS F1 25** and its **2026 Season Pack**. It reads the game's UDP telemetry and displays a live tower with up to 22 drivers.
 
-![Apex Timing Tower qualifying preview](docs/preview.png)
+![Apex Timing Tower during a Las Vegas race](docs/race.png)
 
 ## Features
 
@@ -13,6 +13,45 @@ A compact, always-on-top timing overlay for **EA SPORTS F1 25** and its **2026 S
 - Adjustable size, position, and opacity, including a background-only mode
 - Always-on-top overlay with optional click-through
 - Automatic support for 2025 and 2026 UDP formats
+
+## Screenshots
+
+The race view above shows the timing tower during a safety car at Las Vegas.
+
+<details>
+<summary>Qualifying — Baku</summary>
+
+### Garage and weather
+
+![Qualifying tower in the garage](docs/qualifying-garage.png)
+
+### Transparency
+
+![Semi-transparent qualifying tower on track](docs/qualifying-opacity.png)
+
+### Live sectors and timing
+
+![Qualifying sector colours and timing](docs/qualifying.png)
+
+</details>
+
+<details>
+<summary>Race events — Las Vegas</summary>
+
+### Overtake notification
+
+![Race timing with an overtake notification](docs/race-events.png)
+
+### Pit lane
+
+![Race timing with a pit-lane notification](docs/race-pit-lane.png)
+
+### Penalty served
+
+![Race timing with a penalty-served notification](docs/race-penalty.png)
+
+</details>
+
 
 ## Run
 
