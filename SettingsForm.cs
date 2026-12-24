@@ -35,7 +35,8 @@ namespace ApexTiming {
         bool updating;
         Label status, opacityText, scaleText, error;
         Slider opacity, scale;
-        CheckBox full, interval, events, locked, preview, rotate, weather, backgroundOnly;
+        CheckBox interval, events, locked, preview, rotate, weather, backgroundOnly, proximity, cards, sectors;
+        ComboBox names, fastest;
         NumericUpDown x, y, port;
         public bool AllowClose;
         readonly Font regular=new Font("Segoe UI",10,FontStyle.Regular);
@@ -43,7 +44,7 @@ namespace ApexTiming {
         readonly Font titleFont=new Font("Segoe UI",18,FontStyle.Bold);
         public SettingsForm(TowerApp app) {
             this.app=app; updating=true;
-            Text="Apex Timing Tower · Settings"; ClientSize=new Size(460,615);
+            Text="Apex Timing Tower · Settings"; ClientSize=new Size(460,676);
             StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedSingle;
             MaximizeBox=false; MinimizeBox=false; AutoScaleMode=AutoScaleMode.None;
             BackColor=Palette.Bg; ForeColor=Palette.White; Font=regular; TopMost=true;
@@ -56,38 +57,48 @@ namespace ApexTiming {
             LabelAt("Size",20,210,220,22,regular,Palette.White);
             scaleText=LabelAt("",350,210,90,22,small,Palette.White); scaleText.TextAlign=ContentAlignment.MiddleRight;
             scale=SliderAt(50,180,20,235,420);
-            full=Check("Full driver names",20,270,205);
-            interval=Check("Show interval (INT)",236,270,205);
+            LabelAt("Names",20,270,65,26,regular,Palette.White);
+            names=Choice(86,270,139,new string[]{"Full name","Name (surname)","3 letters"});
+            LabelAt("Fastest lap",236,270,80,26,regular,Palette.White);
+            fastest=Choice(317,270,123,new string[]{"Icon","Purple time","Icon + time","Hidden"});
+            interval=Check("Show interval (INT)",236,328,205);
             events=Check("Show events",20,299,205);
             locked=Check("Click-through",236,299,205);
-            preview=Check("Show preview when idle",20,328,410);
+            preview=Check("Show preview when idle",20,328,215);
             rotate=Check("Rotate columns",20,357,205);
             weather=Check("Show weather",236,357,205);
-            LabelAt("POSITION",20,394,130,19,small,Palette.Dim);
-            LabelAt("X",20,419,20,28,small,Palette.Muted); x=Number(41,419,90,-32768,32767);
-            LabelAt("Y",145,419,20,28,small,Palette.Muted); y=Number(166,419,90,-32768,32767);
-            Button reset=ButtonAt("Reset position",284,419,156,28,false);
+            proximity=Check("Show leader estimate",20,386,205);
+            cards=Check("Qualifying cards",236,386,205);
+            sectors=Check("Qualifying sector bars",20,415,300);
+            LabelAt("POSITION",20,451,130,19,small,Palette.Dim);
+            LabelAt("X",20,476,20,28,small,Palette.Muted); x=Number(41,476,90,-32768,32767);
+            LabelAt("Y",145,476,20,28,small,Palette.Muted); y=Number(166,476,90,-32768,32767);
+            Button reset=ButtonAt("Reset position",284,476,156,28,false);
             reset.Click+=delegate { app.ResetPosition(); RefreshValues(); };
-            LabelAt("UDP",20,460,75,22,small,Palette.Dim);
-            LabelAt("Port",20,485,40,28,regular,Palette.Muted); port=Number(65,485,112,1,65535);
-            Button portApply=ButtonAt("Apply port",191,485,249,28,false);
+            LabelAt("UDP",20,517,75,22,small,Palette.Dim);
+            LabelAt("Port",20,542,40,28,regular,Palette.Muted); port=Number(65,542,112,1,65535);
+            Button portApply=ButtonAt("Apply port",191,542,249,28,false);
             portApply.Click+=delegate { string msg=app.ChangePort((int)port.Value); error.Text=msg; if(msg=="") error.Text="Port ready."; };
-            error=LabelAt("",20,515,420,22,regular,Palette.Yellow);
-            Button play=ButtonAt("Return to game",20,541,276,36,true);
+            error=LabelAt("",20,572,420,22,regular,Palette.Yellow);
+            Button play=ButtonAt("Return to game",20,598,276,36,true);
             play.Click+=delegate { app.HideSettings(); };
-            Button exit=ButtonAt("Exit",307,541,133,36,false);
+            Button exit=ButtonAt("Exit",307,598,133,36,false);
             exit.Click+=delegate { app.ExitApp(); };
-            LabelAt("Ctrl + Alt + O  overlay   ·   S  settings   ·   L  lock   ·   V  view",20,582,430,22,small,Palette.Dim);
+            LabelAt("Ctrl + Alt + O  overlay   ·   S  settings   ·   L  lock   ·   V  view",20,642,430,22,small,Palette.Dim);
             opacity.ValueChanged+=delegate { if(!updating) { app.Config.Opacity=opacity.Value; opacityText.Text=opacity.Value+"%"; app.Apply(false); } };
             backgroundOnly.CheckedChanged+=delegate { if(!updating) { app.Config.BackgroundOnly=backgroundOnly.Checked; app.Apply(false); } };
             scale.ValueChanged+=delegate { if(!updating) { app.Config.Scale=scale.Value; scaleText.Text=scale.Value+"%"; app.Apply(true); } };
-            full.CheckedChanged+=delegate { if(!updating) { app.Config.FullNames=full.Checked; app.Apply(false); } };
+            names.SelectedIndexChanged+=delegate { if(!updating && names.SelectedIndex>=0) { app.Config.NameMode=names.SelectedIndex; app.Apply(true); } };
+            fastest.SelectedIndexChanged+=delegate { if(!updating && fastest.SelectedIndex>=0) { app.Config.FastestStyle=fastest.SelectedIndex; app.Apply(false); } };
             interval.CheckedChanged+=delegate { if(!updating) { app.Config.Interval=interval.Checked; app.Apply(false); } };
             events.CheckedChanged+=delegate { if(!updating) { app.Config.ShowEvents=events.Checked; app.Apply(true); } };
             locked.CheckedChanged+=delegate { if(!updating) { app.Config.Locked=locked.Checked; app.ToggleLockFromSettings(); } };
             preview.CheckedChanged+=delegate { if(!updating) { app.Config.Preview=preview.Checked; app.Apply(true); } };
             rotate.CheckedChanged+=delegate { if(!updating) { app.Config.AutoRotate=rotate.Checked; app.Apply(false); } };
             weather.CheckedChanged+=delegate { if(!updating) { app.Config.ShowWeather=weather.Checked; app.Apply(true); } };
+            proximity.CheckedChanged+=delegate { if(!updating) { app.Config.ShowProximity=proximity.Checked; app.Apply(true); } };
+            cards.CheckedChanged+=delegate { if(!updating) { app.Config.ShowQualCards=cards.Checked; app.Apply(true); } };
+            sectors.CheckedChanged+=delegate { if(!updating) { app.Config.ShowSectorBars=sectors.Checked; app.Apply(false); } };
             x.ValueChanged+=PositionChanged; y.ValueChanged+=PositionChanged;
             RefreshValues(); updating=false;
         }
@@ -115,6 +126,11 @@ namespace ApexTiming {
             CheckBox c=new CheckBox(); c.Text=text; c.Font=regular; c.ForeColor=Palette.White; c.BackColor=Palette.Bg;
             c.FlatStyle=FlatStyle.Flat; c.SetBounds(left,top,width,26); Controls.Add(c); return c;
         }
+        ComboBox Choice(int left,int top,int width,string[] items) {
+            ComboBox c=new ComboBox(); c.DropDownStyle=ComboBoxStyle.DropDownList;
+            c.BackColor=Palette.Panel; c.ForeColor=Palette.White; c.Font=regular;
+            c.SetBounds(left,top,width,26); c.Items.AddRange(items); Controls.Add(c); return c;
+        }
         NumericUpDown Number(int left,int top,int width,int min,int max) {
             NumericUpDown n=new NumericUpDown(); n.Minimum=min; n.Maximum=max; n.BackColor=Palette.Panel; n.ForeColor=Palette.White;
             n.BorderStyle=BorderStyle.FixedSingle; n.SetBounds(left,top,width,28); Controls.Add(n); return n;
@@ -132,8 +148,12 @@ namespace ApexTiming {
             updating=true; Settings s=app.Config;
             opacity.Value=s.Opacity; scale.Value=s.Scale; opacityText.Text=s.Opacity+"%"; scaleText.Text=s.Scale+"%";
             backgroundOnly.Checked=s.BackgroundOnly;
-            full.Checked=s.FullNames; interval.Checked=s.Interval; events.Checked=s.ShowEvents; locked.Checked=s.Locked; preview.Checked=s.Preview;
+            names.SelectedIndex=Math.Max(0,Math.Min(2,s.NameMode));
+            fastest.SelectedIndex=Math.Max(0,Math.Min(3,s.FastestStyle));
+            interval.Checked=s.Interval; events.Checked=s.ShowEvents; locked.Checked=s.Locked; preview.Checked=s.Preview;
             rotate.Checked=s.AutoRotate; weather.Checked=s.ShowWeather;
+            proximity.Checked=s.ShowProximity; cards.Checked=s.ShowQualCards;
+            sectors.Checked=s.ShowSectorBars;
             Point p=app.OverlayPosition;
             x.Value=Math.Max((int)x.Minimum,Math.Min((int)x.Maximum,s.X==-100000?p.X:s.X));
             y.Value=Math.Max((int)y.Minimum,Math.Min((int)y.Maximum,s.Y==-100000?p.Y:s.Y));

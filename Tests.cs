@@ -121,26 +121,101 @@ namespace ApexTiming {
             session[35]=7; t.Process(session);
             Check(t.Snapshot().Cars.Count(c=>c.Eliminated)==12,"Q2 elimination");
         }
+        static void TestBroadcast(int fmt) {
+            int n=fmt==2025?22:24;
+            Telemetry t=new Telemetry();
+            byte[] session=Packet(fmt,1,fmt==2025?753:926);
+            session[35]=15; session[32]=57; Put16(session,33,5700); t.Process(session);
+            byte[] lap=Packet(fmt,2,29+57*n+2);
+            int o=29; lap[o+32]=1; lap[o+33]=5; lap[o+34]=2; lap[o+43]=8; lap[o+44]=2; lap[o+45]=2;
+            t.Process(lap);
+            lap[o+34]=0; lap[o+44]=3; Put16(lap,o+49,2540); t.Process(lap);
+            Car c=t.Snapshot().Cars[0];
+            Check(c.Pit==0 && c.PitExitUntil>0 && c.PitStopMs==2540,"pit exit "+fmt);
+            lap[o+44]=4; t.Process(lap); c=t.Snapshot().Cars[0];
+            Check(c.DriverStatus==4 && c.Result==2,"on track after pit "+fmt);
+            byte[] ev=Packet(fmt,3,45);
+            Array.Copy(Encoding.ASCII.GetBytes("PENA"),0,ev,29,4);
+            ev[33]=5; ev[34]=30; ev[35]=0; ev[37]=255; t.Process(ev);
+            RaceView v=t.Snapshot();
+            Check(v.Cars[0].Notice=="WARNING" && v.Events.Any(e=>e.Kind=="WARNING" && e.Detail.Contains("Wall riding") && !e.Detail.Contains("255s")),"warning reason "+fmt);
+            Array.Copy(Encoding.ASCII.GetBytes("SCAR"),0,ev,29,4); ev[33]=2; ev[34]=1; t.Process(ev);
+            Settings settings=new Settings();
+            Check(CompactTower.Banner(t.Snapshot(),settings)=="VSC ENDING","VSC ending "+fmt);
+            settings.ShowEvents=false;
+            Check(CompactTower.Banner(t.Snapshot(),settings)=="","event toggle "+fmt);
+            settings.ShowEvents=true;
+            Array.Copy(Encoding.ASCII.GetBytes("RDFL"),0,ev,29,4); t.Process(ev);
+            Check(CompactTower.Banner(t.Snapshot(),settings)=="RED FLAG","red flag "+fmt);
+            Array.Copy(Encoding.ASCII.GetBytes("SCAR"),0,ev,29,4); ev[33]=1; ev[34]=3; t.Process(ev);
+            Check(CompactTower.Banner(t.Snapshot(),settings)=="GREEN FLAG","green flag "+fmt);
+            settings.ShowQualCards=true;
+            Check(CompactTower.WindowWidth(settings,true)>CompactTower.WidthFor(settings) &&
+                CompactTower.WindowWidth(settings,false)==CompactTower.WidthFor(settings)+30,"cards sizing "+fmt);
+        }
+        static void TestDisplayOptions() {
+            Settings s=new Settings();
+            Car c=new Car{Index=2,Name="Max Verstappen",Best=81000,Result=2};
+            Check(CompactTower.DriverLabel(c,s)=="VERSTAPPEN","surname default");
+            s.NameMode=0; Check(CompactTower.DriverLabel(c,s)=="MAX VERSTAPPEN","full name");
+            s.NameMode=2; Check(CompactTower.DriverLabel(c,s)=="VER","three letters");
+            Check(CompactTower.WidthFor(s)==184,"compact name width");
+            s.NameMode=0; Check(CompactTower.WidthFor(s)>216,"full name width");
+            Check(CompactTower.FastIcon(s) && !CompactTower.PurpleTime(s),"icon default");
+            s.FastestStyle=1; Check(!CompactTower.FastIcon(s) && CompactTower.PurpleTime(s),"purple time");
+            s.FastestStyle=2; Check(CompactTower.FastIcon(s) && CompactTower.PurpleTime(s),"both indicators");
+            s.FastestStyle=3; Check(!CompactTower.FastIcon(s) && !CompactTower.PurpleTime(s),"hidden indicator");
+            Check(CompactTower.Fastest(new Car[]{new Car{Index=1,Best=0},c,new Car{Index=3,Best=82000}})==c,"fastest valid time");
+            string path=Path.GetTempFileName();
+            try {
+                s.FilePath=path; s.NameMode=2; s.FastestStyle=2; s.ShowSectorBars=false;
+                Check(s.Save(),"save display options");
+                Settings loaded=Settings.Load(path);
+                Check(loaded.NameMode==2 && loaded.FastestStyle==2 && !loaded.ShowSectorBars,"load display options");
+                File.WriteAllText(path,"FullNames=True"+Environment.NewLine);
+                Check(Settings.Load(path).NameMode==0,"legacy name setting");
+            } finally { File.Delete(path); }
+        }
+        static void TestBroadcastMotion() {
+            RaceView v=Demo.View(); v.SessionType=15; v.Cars=v.Cars.Take(2).ToArray();
+            Settings s=new Settings{AutoRotate=false,ShowEvents=false,ShowWeather=false,ShowProximity=false};
+            Settings events=new Settings();
+            v.Safety=2; Check(CompactTower.PresentedBanner(v,events)=="VIRTUAL SAFETY CAR","banner enters");
+            v.Safety=0; Check(CompactTower.PresentedBanner(v,events)=="VIRTUAL SAFETY CAR","banner exit transition");
+            Thread.Sleep(300); Check(CompactTower.PresentedBanner(v,events)=="","banner exit completes");
+            CompactTower.PresentedBanner(v,s);
+            int width=CompactTower.WindowWidth(s,true), height=CompactTower.ViewHeight(2,s,v);
+            using(Bitmap b=new Bitmap(width,height)) {
+                using(Graphics g=Graphics.FromImage(b)) CompactTower.Draw(g,v,s,1,true);
+                Check(b.GetPixel(CompactTower.WidthFor(s)+2,CompactTower.Header+3).ToArgb()==Palette.Hex(0xA745DD).ToArgb(),
+                    "fastest lap stopwatch");
+                v.Cars[0].Tyre=16; v.Cars[0].Position=2; v.Cars[1].Position=1;
+                using(Graphics g=Graphics.FromImage(b)) { g.Clear(Color.Transparent); CompactTower.Draw(g,v,s,1,true); }
+                Thread.Sleep(340);
+                using(Graphics g=Graphics.FromImage(b)) { g.Clear(Color.Transparent); CompactTower.Draw(g,v,s,1,true); }
+                Check(b.GetPixel(1,CompactTower.Header+1).ToArgb()==Palette.Red.ToArgb(),"reordered row settles");
+            }
+        }
         static void TestBackgroundOpacity() {
             Settings s=new Settings{BackgroundOnly=true,Opacity=40};
             RaceView v=Demo.View(); int w=CompactTower.WidthFor(s), h=CompactTower.Height(22,s,true);
-            Check(w==252 && LayerSurface.WindowAlpha(s)==255,"compact width and background alpha");
+            Check(w==216 && LayerSurface.WindowAlpha(s)==255,"compact width and background alpha");
             using(LayerSurface surface=new LayerSurface(w,h)) {
                 using(Graphics g=surface.BeginDrawing()) {
                     CompactTower.Draw(g,v,s,1,true); g.Flush(FlushIntention.Sync);
                 }
-                Check(Math.Abs(surface.PixelAt(3,40).A-102)<=1 && Math.Abs(surface.PixelAt(249,90).A-102)<=1,
-                    "panel alpha "+surface.PixelAt(3,40).A+" / "+surface.PixelAt(249,90).A);
-                Check(surface.PixelAt(1,1).A==255 && surface.PixelAt(96,84).A==255,"foreground alpha");
+                Check(Math.Abs(surface.PixelAt(3,40).A-102)<=1 && Math.Abs(surface.PixelAt(215,90).A-102)<=1,
+                    "panel alpha "+surface.PixelAt(3,40).A+" / "+surface.PixelAt(215,90).A);
+                Check(surface.PixelAt(1,63).A==255,"foreground alpha");
                 bool opaqueText=false;
-                for(int y=76;y<95 && !opaqueText;y++) for(int x=51;x<88;x++)
+                for(int y=63;y<83 && !opaqueText;y++) for(int x=48;x<88;x++)
                     if(surface.PixelAt(x,y).A==255) { opaqueText=true; break; }
                 Check(opaqueText,"text remains opaque");
                 s.Opacity=0;
                 using(Graphics g=surface.BeginDrawing()) {
                     CompactTower.Draw(g,v,s,1,true); g.Flush(FlushIntention.Sync);
                 }
-                Check(surface.PixelAt(3,40).A==0 && surface.PixelAt(96,84).A==255,"transparent panel, opaque split");
+                Check(surface.PixelAt(3,40).A==0 && surface.PixelAt(1,63).A==255,"transparent panel, opaque position");
                 s.Opacity=100;
                 using(Graphics g=surface.BeginDrawing()) {
                     CompactTower.Draw(g,v,s,1,true); g.Flush(FlushIntention.Sync);
@@ -170,7 +245,7 @@ namespace ApexTiming {
         public static int Run() {
             try {
                 TestFormat(2025); TestFormat(2026); Check(Demo.View().Cars.Length==22,"demo count");
-                TestQualifying(2025,false); TestQualifying(2026,true); TestCutoff(); TestKnockout(); TestBackgroundOpacity(); TestLogoResources();
+                TestQualifying(2025,false); TestQualifying(2026,true); TestCutoff(); TestKnockout(); TestBroadcast(2025); TestBroadcast(2026); TestDisplayOptions(); TestBroadcastMotion(); TestBackgroundOpacity(); TestLogoResources();
                 Telemetry gaps=new Telemetry();
                 byte[] session=Packet(2025,1,753); session[35]=15; Put16(session,33,5000); gaps.Process(session);
                 for(int second=1;second<=3;second++) {
@@ -200,8 +275,32 @@ namespace ApexTiming {
             RaceView v=Demo.View(); Settings s=new Settings(); int h=CompactTower.Height(22,s,true);
             for(int i=0;i<3;i++) CompactTower.Cycle();
             Thread.Sleep(320);
-            using(Bitmap b=new Bitmap(CompactTower.WidthFor(s),h)) using(Graphics g=Graphics.FromImage(b)) {
+            using(Bitmap b=new Bitmap(CompactTower.WindowWidth(s,true),h)) using(Graphics g=Graphics.FromImage(b)) {
                 CompactTower.Draw(g,v,s,1,true); b.Save(path,ImageFormat.Png);
+            }
+        }
+        public static void RenderBroadcast(string path) {
+            RaceView qualifying=Demo.View(), race=Demo.View();
+            race.SessionType=15; race.Safety=2; race.Preview=false;
+            race.Cars[2].Pit=1; race.Cars[4].Result=7;
+            race.Events.Clear();
+            Settings settings=new Settings{ShowQualCards=true,AutoRotate=false};
+            int qw=CompactTower.WindowWidth(settings,true), qh=CompactTower.ViewHeight(22,settings,qualifying);
+            int rw=CompactTower.WindowWidth(settings,false), rh=CompactTower.ViewHeight(22,settings,race);
+            using(Bitmap result=new Bitmap(qw+rw+65,Math.Max(qh,rh)+54))
+            using(Graphics g=Graphics.FromImage(result)) {
+                g.Clear(Palette.Hex(0x303743));
+                using(Font f=new Font("Segoe UI",13,FontStyle.Bold,GraphicsUnit.Pixel))
+                using(Brush b=new SolidBrush(Palette.White)) {
+                    g.DrawString("QUALIFYING / optional cards",f,b,15,8);
+                    g.DrawString("RACE / virtual safety car",f,b,qw+40,8);
+                }
+                GraphicsState q=g.Save(); g.TranslateTransform(15,30); CompactTower.Draw(g,qualifying,settings,1,true); g.Restore(q);
+                using(Bitmap warm=new Bitmap(1,1)) using(Graphics wg=Graphics.FromImage(warm))
+                    CompactTower.Draw(wg,race,settings,1,true);
+                Thread.Sleep(320);
+                GraphicsState r=g.Save(); g.TranslateTransform(qw+40,30); CompactTower.Draw(g,race,settings,1,true); g.Restore(r);
+                result.Save(path,ImageFormat.Png);
             }
         }
         public static void RenderOpacity(string path) {

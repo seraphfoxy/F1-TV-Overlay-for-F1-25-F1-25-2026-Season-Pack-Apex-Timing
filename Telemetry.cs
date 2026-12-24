@@ -18,6 +18,9 @@ namespace ApexTiming {
         public string Highlight = "";
         public int CurrentMs, PreviousBest, StagePlace, LiveDeltaMs=Int32.MinValue, ProjectedMs;
         public bool Eliminated, Flying;
+        public int PitStopMs, LastPitCount, PenaltyType=-1, Infringement=-1;
+        public long PitExitUntil, PitStopUntil, NoticeUntil;
+        public string Notice="";
         public int[] CurrentSectors=new int[3], SectorBest=new int[3], BestLapSectors=new int[3], FinishedSectors=new int[3];
         public long FinishedUntil;
         public Car Copy() {
@@ -34,8 +37,12 @@ namespace ApexTiming {
         public RaceEvent Copy() { return (RaceEvent)MemberwiseClone(); }
     }
     public sealed class RaceView {
+        public ulong SessionId;
         public int Format, SessionType, Track, TotalLaps, TrackLength, TimeLeft, Safety, Weather, AirTemp, TrackTemp, StartLights, Player = 255, RainChance=-1, ForecastMinute;
         public bool Red, Yellow, Ended, Preview, HasSession, HasLap;
+        public int YellowSectors, FlagSafetyType;
+        public string Flag="", FlagDetail="";
+        public long FlagUntil;
         public long LastPacket;
         public Car[] Cars = new Car[0];
         public List<RaceEvent> Events = new List<RaceEvent>();
@@ -141,6 +148,11 @@ namespace ApexTiming {
             foreach (char c in s) if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark && Char.IsLetterOrDigit(c)) b.Append(c);
             return (b.Length > 3 ? b.ToString(0,3) : b.ToString()).ToUpperInvariant();
         }
+        public static string Surname(string name) {
+            if(String.IsNullOrWhiteSpace(name)) return "---";
+            string[] parts=name.Trim().Split(new char[]{' '},StringSplitOptions.RemoveEmptyEntries);
+            return parts[parts.Length-1].ToUpperInvariant();
+        }
     }
 
     public sealed class Telemetry {
@@ -155,6 +167,10 @@ namespace ApexTiming {
         private ulong uid;
         private int format, sessionType, track = -1, totalLaps, trackLength, timeLeft, safety, weather, air, trackTemp, startLights, player = 255, rainChance=-1, forecastMinute;
         private bool red, yellow, ended, hasSession, hasLap;
+        private int yellowSectors, flagSafetyType, lastRemaining=-1;
+        private string flag="", flagDetail="";
+        private long flagUntil;
+        private long redSince;
         private long lastPacket;
         private UdpClient udp;
         private Thread thread;
@@ -200,6 +216,7 @@ namespace ApexTiming {
             rainChance=-1; forecastMinute=0;
             sector2Start=0; sector3Start=0; lapFieldOrder=0;
             safety=0; weather=0; air=0; trackTemp=0; startLights=0; red=false; yellow=false; ended=false; hasSession=false; hasLap=false;
+            yellowSectors=0; flagSafetyType=0; flag=""; flagDetail=""; flagUntil=0; redSince=0; lastRemaining=-1;
         }
         static void SetSectorBest(Car c,int sector,int ms) {
             if(ms>0 && ms<600000 && (c.SectorBest[sector]==0 || ms<c.SectorBest[sector])) c.SectorBest[sector]=ms;
@@ -248,6 +265,21 @@ namespace ApexTiming {
             events.Insert(0,new RaceEvent{Kind=kind,CarIndex=index,Detail=detail,Until=until});
             if (events.Count>6) events.RemoveRange(6,events.Count-6);
         }
+        void SetFlag(string name,string detail,int seconds) {
+            flag=name; flagDetail=detail; flagUntil=Now+TimeSpan.FromSeconds(seconds).Ticks;
+        }
+        static string PenaltyReason(int type,int infringement,int seconds) {
+            string[] kinds={"Drive-through","Stop-and-go","Grid penalty","Penalty reminder","Time penalty","Warning","Disqualified","Removed from start","Stop timer","Tyre regulation","Lap invalidated","Lap invalidated","Lap invalidated","Lap invalidated","Lap invalidated","Lap invalidated","Retired","Black flag timer"};
+            string[] reasons={"Blocking","Wrong-way blocking","Reversing at start","Major collision","Minor collision","Collision: position not returned","Collision: positions not returned","Corner cutting","Illegal overtake","Illegal overtakes","Pit exit crossing","Ignoring blue flags","Ignoring yellow flags","Ignoring drive-through","Too many drive-throughs","Drive-through reminder","Drive-through reminder","Pit lane speeding","Pit stop too long","Tyre regulation","Too many penalties","Multiple warnings","Near disqualification","Tyre regulation","Tyre regulation","Track limits","Off track","Track limits: minor gain","Track limits: significant gain","Track limits: extreme gain","Wall riding","Flashback","Reset to track","Pit lane blocking","Jump start","Safety car collision","Safety car overtake","Safety car speed","VSC speed","Formation lap speed","Formation lap stop","Mechanical failure","Terminal damage","Safety car distance","Black flag timer","Unserved stop-and-go","Unserved drive-through","Engine component change","Gearbox change","Pit lane change","League grid penalty","Retry penalty","Illegal time gain","Mandatory pit stop","Attribute allocation"};
+            string kind=type<kinds.Length?kinds[type]:"Stewards decision";
+            if((type==4 || type==1 || type==8) && seconds>0 && seconds<255) kind+=" "+seconds+"s";
+            return kind+(infringement<reasons.Length?" · "+reasons[infringement]:"");
+        }
+        static string SectorLabel(int mask) {
+            List<string> parts=new List<string>();
+            for(int i=0;i<3;i++) if((mask&(1<<i))!=0) parts.Add((i+1).ToString());
+            return parts.Count==0?"TRACK HAZARD":(parts.Count==1?"SECTOR ":"SECTORS ")+String.Join(" & ",parts.ToArray());
+        }
         public bool Process(byte[] b) {
             if (b==null || b.Length<29) return false;
             int fmt=U16(b,0), id=b[6], n=fmt==2025?22:24;
@@ -279,8 +311,24 @@ namespace ApexTiming {
                     float s2=F32(b,745), s3=F32(b,749);
                     if(s2>0 && s3>s2 && s3<trackLength) { sector2Start=s2; sector3Start=s3; }
                     ReadForecast(b);
-                    yellow=false; for(int z=0;z<Math.Min(21,(int)b[47]);z++) if(b[52+5*z]==3) yellow=true;
-                    if (oldSafety!=safety && (safety==1 || safety==2)) AddEvent(safety==1?"SAFETY CAR":"VIRTUAL SAFETY CAR",-1,"Race control",7);
+                    bool oldYellow=yellow; yellow=false; yellowSectors=0;
+                    int zones=Math.Min(21,(int)b[47]);
+                    for(int z=0;z<zones;z++) if(b[52+5*z]==3) {
+                        yellow=true;
+                        float start=F32(b,48+5*z)*trackLength;
+                        float end=z+1<zones?F32(b,53+5*z)*trackLength:trackLength;
+                        if(sector2Start>0 && sector3Start>sector2Start && end>start) {
+                            if(start<sector2Start) yellowSectors|=1;
+                            if(end>sector2Start && start<sector3Start) yellowSectors|=2;
+                            if(end>sector3Start) yellowSectors|=4;
+                        }
+                    }
+                    if(oldSafety!=safety && (safety==1 || safety==2)) {
+                        flagSafetyType=safety; SetFlag(safety==1?"SAFETY CAR":"VIRTUAL SAFETY CAR","DEPLOYED",7);
+                        AddEvent(safety==1?"SAFETY CAR":"VIRTUAL SAFETY CAR",-1,"Race control",7);
+                    }
+                    if(oldSafety!=0 && safety==0 && !red) SetFlag("GREEN FLAG","TRACK CLEAR",5);
+                    if(oldYellow && !yellow && safety==0 && !red) SetFlag("GREEN FLAG","TRACK CLEAR",5);
                 } else if (id==4) {
                     int count=Math.Min(n,(int)b[29]), size=fmt==2025?57:60;
                     for(int i=0;i<count;i++) {
@@ -303,8 +351,8 @@ namespace ApexTiming {
                     }
                     for(int i=count;i<n;i++) cars[i].HasParticipant=false;
                 } else if (id==2) {
-                    // Some game builds have sent grid position and driver status in
-                    // the opposite order. Values above 4 identify the grid field.
+                    // The game sends driver status before grid position in some builds.
+                    // Only choose the reversed layout when a value cannot be a status.
                     if(lapFieldOrder==0) for(int i=0;i<n;i++) {
                         int o=29+i*57, a=b[o+43], d=b[o+44];
                         if(a>4 && a<=24 && d<=4) { lapFieldOrder=1; break; }
@@ -316,9 +364,11 @@ namespace ApexTiming {
                         if(a>=1 && a<=4 && d==0) { lapFieldOrder=2; break; }
                         if(d>=1 && d<=4 && a==0) { lapFieldOrder=1; break; }
                     }
+                    bool resumed=false;
                     for(int i=0;i<n;i++) {
                         int o=29+i*57; Car c=cars[i];
                         int pos=b[o+32], lap=b[o+33], pit=b[o+34], result=b[o+45];
+                        float oldDistance=c.Distance;
                         int oldPos=c.Position, oldPit=c.Pit, oldResult=c.Result, oldLap=c.Lap, oldWarnings=c.Warnings, oldStops=c.Stops, oldSector=c.Sector;
                         uint last=U32(b,o);
                         if(c.HasLap && oldLap>0 && lap>oldLap) {
@@ -341,7 +391,8 @@ namespace ApexTiming {
                         c.Grid=b[o+(lapFieldOrder==2?44:43)]; c.DriverStatus=b[o+(lapFieldOrder==2?43:44)]; c.Result=result;
                         uint current=U32(b,o+4); c.CurrentMs=current<3600000?(int)current:0;
                         c.FrontMs=Delta(b,o+14); c.LeaderMs=Delta(b,o+17); c.Distance=F32(b,o+20); c.TotalDistance=F32(b,o+24);
-                        c.Flying=c.DriverStatus==1 || (sessionType>=5 && sessionType<=14 && c.DriverStatus==4 && c.Pit==0 && c.CurrentMs>0);
+                        c.Flying=c.DriverStatus==1;
+                        if(c.Flying && c.Result==2 && c.Distance>oldDistance+.5f && c.Speed>80) resumed=true;
                         if(!c.Eliminated && c.Invalid==0 && c.Flying) {
                             int s1=Delta(b,o+8), s2=Delta(b,o+11);
                             if(c.Sector>=1 && s1>0) { c.CurrentSectors[0]=s1; SetSectorBest(c,0,s1); }
@@ -356,14 +407,41 @@ namespace ApexTiming {
                         if(c.HasLap && oldPit==0 && pit>0 && result==2) AddEvent("PIT LANE",i,"Entering pit lane",4);
                         if(c.HasLap && c.Stops>oldStops && result==2) {
                             int stopMs=U16(b,o+49);
+                            if(stopMs>0 && stopMs<60000) { c.PitStopMs=stopMs; c.PitStopUntil=Now+TimeSpan.FromSeconds(7).Ticks; }
                             AddEvent("PIT STOP",i,stopMs>100?(stopMs/1000.0).ToString("0.0",CultureInfo.InvariantCulture)+"s":"Stop "+c.Stops,5);
                         }
-                        if(c.HasLap && oldPit>0 && pit==0 && result==2) AddEvent("PIT EXIT",i,"Back on track",3);
-                        if(c.HasLap && c.Warnings>oldWarnings && result==2) AddEvent("WARNING",i,"Track limits warning",5);
+                        if(c.HasLap && oldPit>0 && pit==0 && result==2) {
+                            c.PitExitUntil=Now+TimeSpan.FromSeconds(1.5).Ticks;
+                            int stopMs=U16(b,o+49);
+                            if(stopMs>0 && stopMs<60000) {
+                                c.PitStopMs=stopMs; c.PitStopUntil=Now+TimeSpan.FromSeconds(6).Ticks;
+                            }
+                            AddEvent("PIT EXIT",i,"Back on track",3);
+                        }
+                        if(pit>0 || result!=2) c.PitExitUntil=0;
+                        if(c.DriverStatus==4 && c.PitExitUntil>0 && c.PitExitUntil-Now<TimeSpan.FromSeconds(1).Ticks) c.PitExitUntil=0;
+                        if(c.HasLap && result==3 && oldResult!=3) c.Notice="FINISHED";
+                        if(c.HasLap && c.Warnings>oldWarnings && result==2) {
+                            c.Notice="WARNING"; c.NoticeUntil=Now+TimeSpan.FromSeconds(5).Ticks;
+                            AddEvent("WARNING",i,"Race control warning",5);
+                        }
                         if(c.HasLap && oldResult==2 && (result==4 || result==5 || result==7)) AddEvent(result==5?"DISQUALIFIED":"RETIRED",i,"Car out of session",7);
                         c.HasLap=pos>0 || lap>0 || result>=2;
                     }
                     hasLap=true;
+                    if(red && redSince>0 && Now-redSince>TimeSpan.FromSeconds(3).Ticks && resumed) {
+                        red=false; SetFlag("GREEN FLAG","TRACK CLEAR",5);
+                    }
+                    if(sessionType>=15 && sessionType<=17 && totalLaps>0) {
+                        Car first=cars.Take(n).FirstOrDefault(c=>c.Position==1 && c.HasLap);
+                        if(first!=null && first.Lap>0) {
+                            int remaining=totalLaps-first.Lap+1;
+                            if(remaining!=lastRemaining && (remaining==10 || remaining==5 || remaining==3 || remaining==2 || remaining==1)
+                                && !red && safety==0 && !yellow)
+                                SetFlag(remaining+" "+(remaining==1?"LAP":"LAPS")+" LEFT","",5);
+                            lastRemaining=remaining;
+                        }
+                    }
                     if(sessionType>=15 && sessionType<=17) UpdateEstimatedGaps(F32(b,15),n);
                 } else if (id==6) {
                     int size=fmt==2025?60:59;
@@ -404,11 +482,19 @@ namespace ApexTiming {
                     }
                 } else if (id==3) {
                     string code=Encoding.ASCII.GetString(b,29,4); int idx=b[33];
-                    if(code=="FTLP") { float sec=F32(b,34); if(idx<n && sec>0 && sec<3600) { cars[idx].Best=(int)Math.Round(sec*1000); AddEvent("FASTEST LAP",idx,FormatTime(cars[idx].Best),6); } }
-                    else if(code=="RTMT" && idx<n) AddEvent("RETIRED",idx,"Retirement",7);
-                    else if(code=="PENA") { int who=b[35]; if(who<n) AddEvent("PENALTY",who,b[37]>0?b[37]+"s penalty":"Stewards",7); }
+                    if(code=="FTLP") { float sec=F32(b,34); if(idx<n && sec>0 && sec<3600) { int ms=(int)Math.Round(sec*1000); SetBestLap(cars[idx],ms,0,0,0); AddEvent("FASTEST LAP",idx,FormatTime(ms),6); } }
+                    else if(code=="RTMT" && idx<n) AddEvent(b[34]==2?"FINISHED":"RETIRED",idx,b[34]==2?"Finished":"Result status "+b[34],7);
+                    else if(code=="PENA") {
+                        int who=b[35], type=b[33], reason=b[34];
+                        if(who<n && type<=17) {
+                            string kind=type==5 || type==3?"WARNING":type>=10 && type<=15?"LAP INVALID":"PENALTY";
+                            cars[who].PenaltyType=type; cars[who].Infringement=reason;
+                            cars[who].Notice=kind; cars[who].NoticeUntil=Now+TimeSpan.FromSeconds(7).Ticks;
+                            AddEvent(kind,who,PenaltyReason(type,reason,b[37]),7);
+                        }
+                    }
                     else if(code=="OVTK" && idx<n && b[34]<n) AddEvent("OVERTAKE",idx,"Passed "+(cars[b[34]].Name==""?"car "+(b[34]+1):cars[b[34]].Name),4);
-                    else if(code=="COLL" && idx<n) AddEvent("CONTACT",idx,"On-track contact",5);
+                    else if(code=="COLL" && idx<n) AddEvent("CONTACT",idx,b[35]<=2?new string[]{"Minor contact","Contact","Heavy contact"}[b[35]]:"On-track contact",5);
                     else if(code=="DRSE") AddEvent("DRS ENABLED",-1,"DRS available",4);
                     else if(code=="DRSD") AddEvent("DRS DISABLED",-1,"DRS unavailable",4);
                     else if(code=="TMPT" && idx<n) AddEvent("TEAMMATE IN PIT",idx,"Pit stop",4);
@@ -417,15 +503,20 @@ namespace ApexTiming {
                     else if(code=="SPTP" && idx<n && b[38]!=0) {
                         float speed=F32(b,34); if(speed>0 && speed<600) AddEvent("SPEED TRAP",idx,Math.Round(speed)+" km/h",5);
                     }
-                    else if(code=="SCAR") { if(b[34]==3) { red=false; AddEvent("RACING",-1,"Session resumed",4); } else if(b[34]==0) AddEvent(b[33]==2?"VIRTUAL SAFETY CAR":"SAFETY CAR",-1,"Race control",7); }
-                    else if(code=="RDFL") { red=true; AddEvent("RED FLAG",-1,"Session stopped",10); }
-                    else if(code=="CHQF") { AddEvent("CHEQUERED FLAG",-1,"Session complete",8); }
+                    else if(code=="SCAR") {
+                        int type=b[33], phase=b[34]; flagSafetyType=type;
+                        if(phase==0 && (type==1 || type==2)) SetFlag(type==1?"SAFETY CAR":"VIRTUAL SAFETY CAR","DEPLOYED",7);
+                        else if(phase==1 && (type==1 || type==2)) SetFlag(type==1?"SAFETY CAR ENDING":"VSC ENDING","RETURNING TO PITS",7);
+                        else if(phase==2 || phase==3) { red=false; SetFlag("GREEN FLAG","TRACK CLEAR",5); AddEvent("RACING",-1,"Session resumed",4); }
+                    }
+                    else if(code=="RDFL") { red=true; redSince=Now; SetFlag("RED FLAG","SESSION STOPPED",30); AddEvent("RED FLAG",-1,"Session stopped",10); }
+                    else if(code=="CHQF") { SetFlag("CHEQUERED FLAG","SESSION COMPLETE",8); AddEvent("CHEQUERED FLAG",-1,"Session complete",8); }
                     else if(code=="RCWN" && idx<n) AddEvent("WINNER",idx,"Race winner",10);
                     else if(code=="FLBK") { events.Clear(); for(int i=0;i<n;i++) { cars[i].HighlightUntil=0; cars[i].Best=0; cars[i].CurrentSectors=new int[3]; cars[i].SectorBest=new int[3]; cars[i].BestLapSectors=new int[3]; trails[i].Clear(); lapTraces[i].Clear(); bestTraces[i].Clear(); traceBestMs[i]=0; } AddEvent("FLASHBACK",-1,"Timeline rewound",4); ended=false; red=false; }
                     else if(code=="STLG") startLights=Math.Min(5,(int)b[33]);
-                    else if(code=="LGOT") { startLights=0; red=false; AddEvent("LIGHTS OUT",-1,"Session started",4); }
+                    else if(code=="LGOT") { startLights=0; red=false; SetFlag("GREEN FLAG","TRACK CLEAR",4); AddEvent("LIGHTS OUT",-1,"Session started",4); }
                     else if(code=="SEND") ended=true;
-                    else if(code=="SSTA") ended=false;
+                    else if(code=="SSTA") { ended=false; red=false; flag=""; flagUntil=0; }
                 }
             }
             return true;
@@ -486,7 +577,8 @@ namespace ApexTiming {
             lock(gate) {
                 RaceView v=new RaceView{Format=format,SessionType=sessionType,Track=track,TotalLaps=totalLaps,TrackLength=trackLength,TimeLeft=timeLeft,
                     Safety=safety,Weather=weather,AirTemp=air,TrackTemp=trackTemp,RainChance=rainChance,ForecastMinute=forecastMinute,
-                    StartLights=startLights,Player=player,Red=red,Yellow=yellow,Ended=ended,HasSession=hasSession,HasLap=hasLap,LastPacket=lastPacket};
+                    StartLights=startLights,Player=player,Red=red,Yellow=yellow,Ended=ended,HasSession=hasSession,HasLap=hasLap,LastPacket=lastPacket,SessionId=uid};
+                v.YellowSectors=yellowSectors; v.FlagSafetyType=flagSafetyType; v.Flag=flag; v.FlagDetail=flagDetail; v.FlagUntil=flagUntil;
                 List<Car> list=new List<Car>();
                 foreach(Car c in cars) if(c.HasParticipant || c.HasLap) { Car copy=c.Copy(); copy.Player=c.Index==player; list.Add(copy); }
                 v.Cars=list.ToArray(); UpdateLive(v); foreach(RaceEvent e in events) if(e.Until>Now) v.Events.Add(e.Copy());

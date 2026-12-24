@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -37,9 +38,10 @@ namespace ApexTiming {
             using(Brush b=new SolidBrush(c)) g.FillPolygon(b,points);
         }
         // F1 mark, matching the original overlay.
-        public static void Brand(Graphics g,float x,float y,float w,float h) {
+        public static void Brand(Graphics g,float x,float y,float w,float h) { Brand(g,x,y,w,h,Palette.Red); }
+        public static void Brand(Graphics g,float x,float y,float w,float h,Color ink) {
             GraphicsState state=g.Save(); g.TranslateTransform(x,y+h*.19f); g.ScaleTransform(w/24f,h*.62f/6f);
-            Color r=Palette.Red;
+            Color r=ink;
             using(Brush b=new SolidBrush(r)) {
                 using(GraphicsPath p=new GraphicsPath()) {
                     p.StartFigure(); p.AddLine(9.6f,2.24f,17.51f,2.24f); p.AddLine(17.51f,2.24f,19.75f,0);
@@ -78,13 +80,36 @@ namespace ApexTiming {
             } catch(ArgumentException) { logo=null; } catch(IOException) { logo=null; }
             logos[key]=logo; return logo;
         }
+        static readonly Dictionary<string,Bitmap> colored=new Dictionary<string,Bitmap>();
+        static Bitmap ColoredLogo(int team,bool season26) {
+            string key=team+":"+season26; Bitmap result;
+            if(colored.TryGetValue(key,out result)) return result;
+            Bitmap original=LocalLogo(team,season26); if(original==null) return null;
+            // Preserve full-color artwork supplied as a local override.
+            for(int y=0;y<original.Height;y+=4) for(int x=0;x<original.Width;x+=4) {
+                Color p=original.GetPixel(x,y);
+                if(p.A>40 && Math.Max(p.R,Math.Max(p.G,p.B))-Math.Min(p.R,Math.Min(p.G,p.B))>24) {
+                    colored[key]=original; return original;
+                }
+            }
+            int[] inks={0xE4E8EB,0xF5D34F,0xF33946,0xFFFFFF,0xA8C6C1,0x28A5E0,0xE7EAF2,0xF02D3A,0xFF8700,0xC8CED4,0xD5D8DB};
+            Color ink=Palette.Hex(team==9?(season26?0xE3443D:0x79E33D):inks[team]); result=new Bitmap(original.Width,original.Height,PixelFormat.Format32bppPArgb);
+            ColorMatrix matrix=new ColorMatrix();
+            matrix.Matrix00=ink.R/255f; matrix.Matrix11=ink.G/255f; matrix.Matrix22=ink.B/255f;
+            using(Graphics g=Graphics.FromImage(result)) using(ImageAttributes attr=new ImageAttributes()) {
+                attr.SetColorMatrix(matrix);
+                g.DrawImage(original,new Rectangle(0,0,result.Width,result.Height),0,0,original.Width,original.Height,GraphicsUnit.Pixel,attr);
+            }
+            colored[key]=result; return result;
+        }
         public static void Team(Graphics g,Car c,float x,float y,float w,float h) {
             int team=c.MyTeam?-1:Names.TeamBase(c.TeamId);
             bool season26=c.TeamId>=476 && c.TeamId<=486;
             if(team>=0 && team<Codes.Length) {
-                Bitmap logo=LocalLogo(team,season26);
+                Bitmap logo=ColoredLogo(team,season26);
                 if(logo!=null) {
                     InterpolationMode old=g.InterpolationMode; g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                    if(team==2) using(Brush disc=new SolidBrush(Palette.Hex(0xFFCC32))) g.FillEllipse(disc,x+w*.35f,y+h*.32f,w*.30f,h*.36f);
                     g.DrawImage(logo,x,y,w,h); g.InterpolationMode=old; return;
                 }
             }
@@ -108,7 +133,7 @@ namespace ApexTiming {
             RaceView v=new RaceView{Format=2026,SessionType=5,Track=10,TotalLaps=44,TrackLength=5793,TimeLeft=823,AirTemp=24,TrackTemp=36,Weather=2,RainChance=35,Preview=true,HasSession=true,HasLap=true};
             List<Car> cars=new List<Car>();
             for(int i=0;i<22;i++) {
-                Car c=new Car{Index=i,Name=names[i],TeamId=476+teams[i],Position=i+1,Grid=i==1?3:(i==2?2:i+1),Lap=18,Pit=i==4?1:0,Stops=i%3==0?1:0,
+                Car c=new Car{Index=i,Name=names[i],TeamId=476+teams[i],Position=i+1,Grid=i==1?3:(i==2?2:i+1),Lap=18,Pit=0,Stops=i%3==0?1:0,
                     Tyre=i%3==0?17:(i%4==0?16:18),TyreAge=7+i%8,LeaderMs=gaps[i],FrontMs=i==0?0:gaps[i]-gaps[i-1],Best=85480+i*133,
                     Result=2,HasLap=true,HasParticipant=true,HasStatus=true,HasTelemetry=true,Speed=285,ErsPct=72,Player=i==6};
                 int s1=27340+i*41, s2=31520+i*54;
@@ -120,7 +145,7 @@ namespace ApexTiming {
                     if(i%3==1) c.SectorBest[0]=c.CurrentSectors[0];
                     if(c.Sector==2) c.CurrentSectors[1]=s2+(i%3==1?130:0);
                     c.LiveDeltaMs=125+i*47; c.ProjectedMs=85480+c.LiveDeltaMs;
-                } else { c.DriverStatus=3; c.Pit=1; }
+                } else { c.DriverStatus=i%8==3?0:3; c.Pit=0; }
                 if(i==1) { c.Highlight="OVERTAKE"; c.HighlightUntil=Int64.MaxValue; }
                 cars.Add(c);
             }

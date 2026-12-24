@@ -9,7 +9,10 @@ using System.Windows.Forms;
 namespace ApexTiming {
     public sealed class Settings {
         public int Port=20777, Scale=100, Opacity=94, X=-100000, Y=-100000;
-        public bool FullNames=false, Interval=false, ShowEvents=true, Locked=false, Preview=true, AutoRotate=true, ShowWeather=true, BackgroundOnly=false;
+        public int NameMode=1, FastestStyle=0;
+        public bool FullNames { get { return NameMode==0; } set { NameMode=value?0:1; } }
+        public bool Interval=false, ShowEvents=true, Locked=false, Preview=true, AutoRotate=true, ShowWeather=true, BackgroundOnly=false;
+        public bool ShowProximity=true, ShowQualCards=false, ShowSectorBars=true;
         public string FilePath;
         public static Settings Load(string path) {
             Settings s=new Settings(); s.FilePath=path;
@@ -23,12 +26,16 @@ namespace ApexTiming {
                         if(k=="Scale" && n>=50 && n<=180) s.Scale=n;
                         if(k=="Opacity" && n>=0 && n<=100) s.Opacity=n;
                         if(k=="X") s.X=n; if(k=="Y") s.Y=n;
+                        if(k=="NameMode" && n>=0 && n<=2) s.NameMode=n;
+                        if(k=="FastestStyle" && n>=0 && n<=3) s.FastestStyle=n;
                     }
                     if(Boolean.TryParse(v,out b)) {
                         if(k=="FullNames") s.FullNames=b; if(k=="Interval") s.Interval=b;
                         if(k=="ShowEvents") s.ShowEvents=b; if(k=="Locked") s.Locked=b; if(k=="Preview") s.Preview=b;
                         if(k=="AutoRotate") s.AutoRotate=b; if(k=="ShowWeather") s.ShowWeather=b;
                         if(k=="BackgroundOnly") s.BackgroundOnly=b;
+                        if(k=="ShowProximity") s.ShowProximity=b; if(k=="ShowQualCards") s.ShowQualCards=b;
+                        if(k=="ShowSectorBars") s.ShowSectorBars=b;
                     }
                 }
             } catch(IOException) {} catch(UnauthorizedAccessException) {}
@@ -39,7 +46,9 @@ namespace ApexTiming {
                 File.WriteAllLines(FilePath,new string[] {
                     "Port="+Port,"Scale="+Scale,"Opacity="+Opacity,"X="+X,"Y="+Y,
                     "FullNames="+FullNames,"Interval="+Interval,"ShowEvents="+ShowEvents,"Locked="+Locked,"Preview="+Preview,
-                    "AutoRotate="+AutoRotate,"ShowWeather="+ShowWeather,"BackgroundOnly="+BackgroundOnly
+                    "AutoRotate="+AutoRotate,"ShowWeather="+ShowWeather,"BackgroundOnly="+BackgroundOnly,
+                    "ShowProximity="+ShowProximity,"ShowQualCards="+ShowQualCards,
+                    "NameMode="+NameMode,"FastestStyle="+FastestStyle,"ShowSectorBars="+ShowSectorBars
                 }); return true;
             } catch(IOException) { return false; } catch(UnauthorizedAccessException) { return false; }
         }
@@ -69,6 +78,7 @@ namespace ApexTiming {
         int lastCount=-1;
         bool lastEvents;
         bool lastQualifying;
+        bool lastBanner, lastCards;
         LayerSurface surface;
         bool presenting, layerFailed;
         public string LayerError { get; private set; }
@@ -112,9 +122,12 @@ namespace ApexTiming {
         }
         public void UpdateView(RaceView v,bool force) {
             view=v; int count=Math.Max(1,CompactTower.Order(v).Count);
-            if(force || count!=lastCount || lastEvents!=app.Config.ShowEvents || lastQualifying!=v.Qualifying) {
-                int h=CompactTower.Height(count,app.Config,v.Qualifying), width=CompactTower.WidthFor(app.Config);
+            bool banner=CompactTower.PresentedBanner(v,app.Config)!="";
+            if(force || count!=lastCount || lastEvents!=app.Config.ShowEvents || lastQualifying!=v.Qualifying ||
+                lastBanner!=banner || lastCards!=app.Config.ShowQualCards) {
+                int h=CompactTower.ViewHeight(count,app.Config,v), width=CompactTower.WindowWidth(app.Config,v.Qualifying);
                 lastCount=count; lastEvents=app.Config.ShowEvents; lastQualifying=v.Qualifying;
+                lastBanner=banner; lastCards=app.Config.ShowQualCards;
                 Point screenPoint=app.Config.X!=-100000 && app.Config.Y!=-100000
                     ? new Point(app.Config.X,app.Config.Y)
                     : new Point(Left+Math.Max(1,Width)/2,Top+Math.Max(1,Height)/2);
@@ -277,6 +290,7 @@ namespace ApexTiming {
         [STAThread] static void Main(string[] args) {
             if(args.Length>0 && args[0]=="--selftest") { Environment.ExitCode=Tests.Run(); return; }
             if(args.Length>1 && args[0]=="--render") { Tests.Render(args[1]); return; }
+            if(args.Length>1 && args[0]=="--render-broadcast") { Tests.RenderBroadcast(args[1]); return; }
             if(args.Length>1 && args[0]=="--render-opacity") { Tests.RenderOpacity(args[1]); return; }
             if(args.Length>1 && args[0]=="--icon") { Tests.IconFile(args[1]); return; }
             try { Native.SetProcessDPIAware(); } catch(EntryPointNotFoundException) {}
