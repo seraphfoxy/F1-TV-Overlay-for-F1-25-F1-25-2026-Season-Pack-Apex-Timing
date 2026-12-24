@@ -99,23 +99,23 @@ The race view above shows the timing tower during a safety car at Las Vegas.
 
 ## Broadcast Edition — In-Game Screenshots
 
-### Qualifying
-![Qualifying](docs/broadcast-qualifying.png)
+### Garage
+![Garage](docs/Screenshot%202026-12-24%20154135.png)
 
-### Live Sector Cards
-![Qualifying Cards](docs/broadcast-qualifying-cards.png)
+### Qualifying
+![Qualifying](docs/Screenshot%202026-12-24%20154230.png)
 
 ### Yellow Flag
-![Yellow Flag](docs/broadcast-yellow-flag.png)
+![Yellow Flag](docs/Screenshot%202026-12-24%20154305.png)
 
 ### Green Flag
-![Green Flag](docs/broadcast-green-flag.png)
+![Green Flag](docs/Screenshot%202026-12-24%20154512.png)
+
+### Live Sector Cards
+![Qualifying Cards](docs/Screenshot%202026-12-24%20155203.png)
 
 ### Virtual Safety Car
-![VSC](docs/broadcast-vsc.png)
+![VSC](docs/Screenshot%202026-12-24%20155429.png)
 
 ### Pit Stop
-![Pit Stop](docs/broadcast-pit-stop.png)
-
-### Garage
-![Garage](docs/broadcast-garage.png)
+![Pit Stop](docs/Screenshot%202026-12-24%20155655.png)
